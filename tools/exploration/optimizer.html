@@ -1,0 +1,115 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Klann optimizer</title>
+<style>:root{color-scheme:light} body{font:11px/1.3 Consolas,monospace;margin:6px;background:#fff;color:#111} pre{margin:0;white-space:pre-wrap}</style></head><body>
+<pre id="out">running...</pre>
+<canvas id="cv" width="520" height="340" style="border:1px solid #ccc"></canvas>
+<script>
+const D2R=Math.PI/180;
+const rot=(p,a)=>{const c=Math.cos(a),s=Math.sin(a);return [c*p[0]-s*p[1],s*p[0]+c*p[1]]};
+const add=(a,b)=>[a[0]+b[0],a[1]+b[1]], sub=(a,b)=>[a[0]-b[0],a[1]-b[1]], mul=(a,k)=>[a[0]*k,a[1]*k];
+const norm=a=>Math.hypot(a[0],a[1]), dot=(a,b)=>a[0]*b[0]+a[1]*b[1], crs=(a,b)=>a[0]*b[1]-a[1]*b[0];
+const ang=(u,v)=>Math.acos(Math.max(-1,Math.min(1,dot(u,v)/(norm(u)*norm(v)))))/D2R;
+const sq=x=>x*x, pos=x=>x>0?x:0;
+function cci(P0,r0,P1,r1,side){const d=sub(P1,P0),L=norm(d);const a=(L*L+r0*r0-r1*r1)/(2*L);const h2=r0*r0-a*a;if(h2<0)return null;const h=Math.sqrt(h2);const ex=mul(d,1/L),ey=[-ex[1],ex[0]];return add(P0,add(mul(ex,a),mul(ey,side*h)));}
+function solve(P,th){const t=P.tilt*D2R;const O2=rot(P.O2,t),O3=rot(P.O3,t);const A=[P.L1*Math.cos(th),P.L1*Math.sin(th)];
+ const B=cci(A,P.L2,O2,P.L4,P.sideB);if(!B)return{fail:1};const uAB=mul(sub(B,A),1/P.L2);
+ const W=add(B,mul(rot(uAB,P.sB*(180-P.beta)*D2R),P.L3));const C=cci(W,P.L6,O3,P.L5,P.sideC);if(!C)return{fail:2};
+ const uWC=mul(sub(C,W),1/P.L6);const F=add(W,mul(rot(uWC,P.sW*P.knee*D2R),P.L7));
+ return{O1:[0,0],O2,O3,A,B,W,C,F,mu1:ang(sub(A,B),sub(O2,B)),mu2:ang(sub(W,C),sub(O3,C))};}
+function metrics(P,N,TOL=0.10){const F=[];let m1lo=180,m1hi=0,m2lo=180,m2hi=0,fail=0;
+ for(let i=0;i<N;i++){const s=solve(P,2*Math.PI*i/N);if(s.fail){fail++;F.push(null);continue;}F.push(s.F);
+  m1lo=Math.min(m1lo,s.mu1);m1hi=Math.max(m1hi,s.mu1);m2lo=Math.min(m2lo,s.mu2);m2hi=Math.max(m2hi,s.mu2);}
+ if(fail)return{fail};let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const p of F){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1]);}
+ const t=-P.tilt*D2R;const Q=F.map(p=>rot(p,t));let qmin=1e9,qmax=-1e9,imin=0;Q.forEach((q,i)=>{if(q[1]<qmin){qmin=q[1];imin=i}if(q[1]>qmax)qmax=q[1];});
+ let a=imin,b=imin,cnt=1;while(cnt<N&&Q[(a-1+N)%N][1]<=qmin+TOL){a=(a-1+N)%N;cnt++;}while(cnt<N&&Q[(b+1)%N][1]<=qmin+TOL){b=(b+1)%N;cnt++;}
+ let s0=1e9,s1=-1e9;for(let k=0;k<cnt;k++){const q=Q[(a+k)%N];s0=Math.min(s0,q[0]);s1=Math.max(s1,q[0]);}
+ return{fail:0,m1lo,m1hi,m2lo,m2hi,dX:x1-x0,dY:y1-y0,lift:qmax-qmin,stroke:s1-s0,duty:cnt*360/N,dirCCW:Math.sign(Q[b][0]-Q[a][0]),xr:[x0,x1],yr:[y0,y1],ia:a,ib:b,imin};}
+const USERV={O2x:-1.35,O2y:-0.45,O3x:-0.85,O3y:1.45,L2:2.15,L3:1.80,beta:165,L4:1.30,L5:1.75,L6:2.20,L7:3.60,knee:150};
+const KLV={O2x:-2.2015,O2y:-0.6567,O3x:-0.8694,O3y:2.2985,L2:2.2015,L3:1.9479,beta:167.16,L4:1.1964,L5:1.9314,L6:3.3455,L7:3.3453,knee:150};
+const KEYS=Object.keys(USERV);
+const SCALE={O2x:.1,O2y:.1,O3x:.1,O3y:.1,L2:.1,L3:.1,beta:5,L4:.1,L5:.1,L6:.1,L7:.1,knee:20};
+const toP=v=>({O2:[v.O2x,v.O2y],O3:[v.O3x,v.O3y],L1:1,L2:v.L2,L3:v.L3,beta:v.beta,L4:v.L4,L5:v.L5,L6:v.L6,L7:v.L7,knee:v.knee,sideB:-1,sideC:1,sB:-1,sW:-1,tilt:-20});
+const dev=v=>KEYS.reduce((d,k)=>d+sq((v[k]-USERV[k])/SCALE[k]),0);
+const KM=metrics(toP(KLV),120);const DUTY_MIN=0.9*KM.duty;
+function cost(v,N=120){let b=0;for(const k of['L2','L3','L4','L5','L6','L7'])b+=sq(pos(0.6-v[k]));b+=sq(pos(v.beta-180)/5)+sq(pos(130-v.beta)/5)+sq(pos(v.knee-180)/5)+sq(pos(100-v.knee)/5);
+ const m=metrics(toP(v),N);const d=dev(v);if(m.fail)return 1e12+m.fail*1e8+d+1e4*b;
+ const c=sq(pos(32-m.m1lo)/2)+sq(pos(m.m1hi-148)/2)+sq(pos(32-m.m2lo)/2)+sq(pos(m.m2hi-148)/2)+sq(pos(2.1-m.dY)/0.02)+sq(pos(1.85-m.lift)/0.02)+sq(pos(3.0-m.stroke)/0.02)+sq(pos(DUTY_MIN-m.duty)/2);
+ return d+1000*c+1e4*b;}
+function mulberry(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function gauss(r){let u=0,v=0;while(u===0)u=r();v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+function es(seed,iters,rs,free=KEYS){const r=mulberry(rs);let x={...seed},fx=cost(x),sig=0.5;
+ for(let it=0;it<iters;it++){const y={...x};for(const k of free)y[k]=x[k]+sig*SCALE[k]*gauss(r);const fy=cost(y);
+  if(fy<fx){x=y;fx=fy;sig=Math.min(3,sig*1.5);}else sig=Math.max(0.01,sig*Math.pow(1.5,-0.25));}
+ return{x,fx};}
+const blend=(a,b,w)=>{const o={};for(const k of KEYS)o[k]=a[k]*(1-w)+b[k]*w;return o};
+let out='';const out0=`Klann tilt-20 ref (N=120): duty=${KM.duty.toFixed(0)} stroke=${KM.stroke.toFixed(3)} lift=${KM.lift.toFixed(3)} dY=${KM.dY.toFixed(3)} mu1>=${KM.m1lo.toFixed(1)} mu2>=${KM.m2lo.toFixed(1)}  dev(Klann vs user)=${dev(KLV).toFixed(1)}\n`;
+const runs=[];const t0=performance.now();
+const FREE=['O2x','O2y','L2','L4','beta','knee'];
+const SEEDR={...USERV,O2x:-1.86,O2y:-0.68,L2:1.83,L4:1.37,beta:167,knee:143.5};
+[[SEEDR,21],[SEEDR,22],[USERV,23],[USERV,24],[{...USERV,O2x:-1.75,O2y:-0.6},25],[{...USERV,O2x:-2.0,O2y:-0.7,L2:2.0},26]].forEach(([s,rs])=>{let r=es(s,3000,rs,FREE);r=es(r.x,1500,rs+100,FREE);runs.push(r);});
+runs.sort((a,b)=>a.fx-b.fx);
+out+=`opt time ${((performance.now()-t0)/1000).toFixed(1)}s; run costs: ${runs.map(r=>r.fx.toFixed(1)).join(', ')}\n`;
+const best=runs[0].x;
+const rnd=v=>{const o={};for(const k of KEYS)o[k]=(k==='beta'||k==='knee')?Math.round(v[k]*2)/2:Math.round(v[k]*100)/100;return o};
+const R=rnd(best);
+const fmt=v=>KEYS.map(k=>`${k}=${(+v[k]).toFixed(k==='beta'||k==='knee'?2:4)}`).join(' ');
+out+=`BEST raw : ${fmt(best)}\nBEST rnd : ${fmt(R)}\n`;
+function rep(name,v){const m=metrics(toP(v),1440);if(m.fail)return `${name}: FAIL ${m.fail}\n`;
+ return `${name}: dev=${dev(v).toFixed(2)} mu1 ${m.m1lo.toFixed(1)}..${m.m1hi.toFixed(1)} mu2 ${m.m2lo.toFixed(1)}..${m.m2hi.toFixed(1)} dX=${m.dX.toFixed(3)}(${(22*m.dX).toFixed(1)}mm) dY=${m.dY.toFixed(3)}(${(22*m.dY).toFixed(1)}mm) lift=${m.lift.toFixed(3)}(${(22*m.lift).toFixed(1)}mm) stroke=${m.stroke.toFixed(3)}(${(22*m.stroke).toFixed(1)}mm) duty=${m.duty.toFixed(1)} dirCCW=${m.dirCCW} g=|O2|=${Math.hypot(v.O2x,v.O2y).toFixed(3)}\n`;}
+const FULLR={O2x:-1.86,O2y:-0.68,O3x:-0.84,O3y:1.46,L2:1.83,L3:1.82,beta:167,L4:1.37,L5:1.77,L6:2.20,L7:3.61,knee:143.5};
+out+=rep('raw ',best)+rep('rnd ',R)+rep('FULL12',FULLR);
+{const m=metrics(toP(R),3600);out+=`rnd @0.1deg: fail=${m.fail} mu1min=${m.m1lo?.toFixed(2)} mu2min=${m.m2lo?.toFixed(2)}\n`;}
+// ---------- clash analysis on rounded set ----------
+const P=toP(R);const Rl=6/22,clr=1/22,rk=4/22,SAG=0.15;
+const mm=metrics(P,1440);const mid=(mm.ia+Math.floor(((mm.ib-mm.ia+1440)%1440)/2))%1440;
+const sm=solve(P,2*Math.PI*mid/1440);const rear=rot([1,0],P.tilt*D2R);const wf=sub(sm.F,sm.W);const nL=[-wf[1]/norm(wf),wf[0]/norm(wf)];const bulge=Math.sign(dot(nL,rear));
+out+=`mid-stance crank angle=${(mid/4).toFixed(1)}deg; shin bulge sign (left normal of W->F)=${bulge}\n`;
+function arcPts(W,F,n){const c=norm(sub(F,W)),s=SAG*c,r=(c*c/4+s*s)/(2*s);const u=mul(sub(F,W),1/c);const nn=mul([-u[1],u[0]],bulge);const pts=[];
+ for(let i=0;i<=n;i++){const t=i/n;const xl=c*(t-0.5);const yl=Math.sqrt(r*r-xl*xl)-(r-s);pts.push(add(add(W,mul(u,c*t)),mul(nn,yl)));}return pts;}
+function skel(s){const sh=arcPts(s.W,s.F,10);const lg=[[s.C,s.W]];for(let i=0;i<10;i++)lg.push([sh[i],sh[i+1]]);
+ return{K:[[s.O1,s.A]],R1:[[s.O2,s.B]],R2:[[s.O3,s.C]],CP:[[s.A,s.B],[s.B,s.W]],LG:lg};}
+const cr3=(a,b,c)=>crs(sub(b,a),sub(c,a));
+function psd(p,a,b){const ab=sub(b,a),t=Math.max(0,Math.min(1,dot(sub(p,a),ab)/dot(ab,ab)));return norm(sub(p,add(a,mul(ab,t))));}
+function sd(p1,p2,q1,q2){const d1=cr3(q1,q2,p1),d2=cr3(q1,q2,p2),d3=cr3(p1,p2,q1),d4=cr3(p1,p2,q2);if(d1*d2<0&&d3*d4<0)return 0;return Math.min(psd(p1,q1,q2),psd(p2,q1,q2),psd(q1,p1,p2),psd(q2,p1,p2));}
+const LINKS=['K','R1','R2','CP','LG'];const JOINTS={O1:['F','K'],O2:['F','R1'],O3:['F','R2'],A:['K','CP'],B:['R1','CP'],W:['CP','LG'],C:['R2','LG']};
+const ADJ=new Set(['K|CP','CP|K','R1|CP','CP|R1','CP|LG','LG|CP','R2|LG','LG|R2']);
+const pd={},jd={};
+for(let i=0;i<720;i++){const s=solve(P,2*Math.PI*i/720);const S=skel(s);
+ for(let a=0;a<5;a++)for(let b=a+1;b<5;b++){const X=LINKS[a],Y=LINKS[b];if(ADJ.has(X+'|'+Y))continue;let d=1e9;for(const e of S[X])for(const f of S[Y])d=Math.min(d,sd(e[0],e[1],f[0],f[1]));const key=X+'|'+Y;pd[key]=Math.min(pd[key]??1e9,d);}
+ for(const j in JOINTS){const p=s[j];for(const X of LINKS){if(JOINTS[j].includes(X))continue;let d=1e9;for(const e of S[X])d=Math.min(d,psd(p,e[0],e[1]));const key=j+'>'+X;jd[key]=Math.min(jd[key]??1e9,d);}}}
+const thrLL=2*Rl+clr,thrPin=Rl+rk+clr/2;
+out+=`link-link min centreline dist (mm, clash if < ${(thrLL*22).toFixed(1)}): `+Object.entries(pd).map(([k,v])=>`${k}=${(v*22).toFixed(1)}${v<thrLL?'X':''}`).join(' ')+'\n';
+out+=`pin-link min dist (mm, clash if < ${(thrPin*22).toFixed(1)}): `+Object.entries(jd).filter(([k,v])=>v<thrPin).map(([k,v])=>`${k}=${(v*22).toFixed(1)}`).join(' ')+'\n';
+const USERL={K:1,R1:1,R2:1,CP:2,LG:2};const cand=[];
+for(let code=0;code<4**5;code++){const L={};let c=code;for(const X of LINKS){L[X]=1+(c%4);c=Math.floor(c/4);}L.F=0;let ok=true,strict=true;
+ for(const k of ADJ){const[X,Y]=k.split('|');if(L[X]===L[Y])ok=false;}
+ for(const k in pd){const[X,Y]=k.split('|');if(pd[k]<thrLL&&L[X]===L[Y])ok=false;}
+ if(!ok)continue;
+ for(const j in JOINTS){const[X,Y]=JOINTS[j];const lo=Math.min(L[X],L[Y]),hi=Math.max(L[X],L[Y]);for(const Z of LINKS){if(JOINTS[j].includes(Z))continue;if(jd[j+'>'+Z]>=thrPin)continue;
+   if(L[Z]>lo&&L[Z]<hi)ok=false; if(L[Z]===hi+1||(L[Z]===lo-1))strict=false;}}
+ if(!ok)continue;const mx=Math.max(...LINKS.map(X=>L[X]));const ch=LINKS.filter(X=>L[X]!==USERL[X]).length;cand.push({L,mx,ch,strict});}
+cand.sort((a,b)=>(b.strict-a.strict)||(a.mx-b.mx)||(a.ch-b.ch));
+out+=`valid layer plans: ${cand.length}; top:\n`+cand.slice(0,8).map(c=>`  ${LINKS.map(X=>X+':'+c.L[X]).join(' ')} layers=${c.mx} changes=${c.ch} strict(nut clearance)=${c.strict}`).join('\n')+'\n';
+const s45=solve(P,45*D2R);out+=`theta=45 joints: `+['O2','O3','A','B','W','C','F'].map(k=>`${k}=(${s45[k][0].toFixed(3)},${s45[k][1].toFixed(3)})`).join(' ')+'\n';
+function selfX(P,N){const F=[];for(let i=0;i<N;i++)F.push(solve(P,2*Math.PI*i/N).F);let n=0,where=[];
+ for(let i=0;i<N;i++)for(let j=i+2;j<N;j++){if(i===0&&j===N-1)continue;const a=F[i],b=F[(i+1)%N],c=F[j],d=F[(j+1)%N];
+  const d1=cr3(c,d,a),d2=cr3(c,d,b),d3=cr3(a,b,c),d4=cr3(a,b,d);if(d1*d2<0&&d3*d4<0){n++;where.push(`${(i*360/N).toFixed(0)}&${(j*360/N).toFixed(0)}`);}}return{n,where};}
+const sxR=selfX(P,720),sxK=selfX(toP(KLV),720);
+out+=`foot-locus self-intersections: optimized=${sxR.n} [${sxR.where.join(' ')}]  Klann=${sxK.n} [${sxK.where.join(' ')}]\n`;
+out+=`stance run (N=1440) crank ${(mm.ia/4).toFixed(1)}..${(mm.ib/4).toFixed(1)} deg\n`;
+document.getElementById('out').textContent=out;setTimeout(()=>window.scrollTo(0,0),50);
+{const cv=document.getElementById('cv'),g=cv.getContext('2d');const sc=40,ox=330,oy=170;const T=p=>[ox+p[0]*sc,oy-p[1]*sc];
+ const line=(a,b,col,w)=>{g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.moveTo(...T(a));g.lineTo(...T(b));g.stroke();};
+ // stairs (H=35,D=60 mm -> crank units), nose-up toward -x, placed under foot
+ g.strokeStyle='#bbb';g.lineWidth=1;g.beginPath();let sx=1.5,sy=mm.yr[0]-0.0;g.moveTo(...T([sx,sy]));for(let k=0;k<4;k++){sx-=60/22;g.lineTo(...T([sx,sy]));sy+=35/22;g.lineTo(...T([sx,sy]));}g.stroke();
+ {const m3=metrics(P,360);const inSt=i=>((i-m3.ia+360)%360)<=((m3.ib-m3.ia+360)%360);
+  for(let i=0;i<360;i++){const a=solve(P,i*D2R).F,b=solve(P,(i+1)*D2R).F;line(a,b,inSt(i)?'#00c853':'#1565c0',2.5);}
+  g.font='9px Consolas';g.fillStyle='#000';for(let i=0;i<360;i+=30){const q=T(solve(P,i*D2R).F);g.beginPath();g.arc(q[0],q[1],2,0,7);g.fill();g.fillText(String(i),q[0]+3,q[1]+9);}
+  // Klann reference locus (scaled same, shifted right by 0)
+  const PK=toP(KLV);g.strokeStyle='rgba(0,0,0,0.25)';g.lineWidth=1;g.beginPath();for(let i=0;i<=360;i++){const q=T(add(solve(PK,i*D2R).F,[0,-0.5]));i?g.lineTo(...q):g.moveTo(...q);}g.stroke();}
+ g.strokeStyle='#e91e63';g.beginPath();for(let i=0;i<=360;i++){const s=solve(P,i*D2R);const q=T(s.W);i?g.lineTo(...q):g.moveTo(...q);}g.stroke();
+ const s=solve(P,45*D2R);line(s.O1,s.A,'#000',3);line(s.O2,s.B,'#2e7d32',3);line(s.O3,s.C,'#2e7d32',3);line(s.A,s.B,'#ef6c00',3);line(s.B,s.W,'#ef6c00',3);line(s.C,s.W,'#6a1b9a',3);
+ const sh=arcPts(s.W,s.F,16);g.strokeStyle='#6a1b9a';g.lineWidth=3;g.beginPath();sh.forEach((p,i)=>i?g.lineTo(...T(p)):g.moveTo(...T(p)));g.stroke();
+ g.fillStyle='#000';for(const k of['O1','O2','O3']){const q=T(s[k]);g.fillRect(q[0]-4,q[1]-4,8,8);}
+ g.fillStyle='#c00';for(const k of['A','B','W','C','F']){const q=T(s[k]);g.beginPath();g.arc(q[0],q[1],3,0,7);g.fill();g.fillText(k,q[0]+5,q[1]-4);}
+ g.fillStyle='#333';g.fillText('theta=45, tilt applied; blue=foot locus, pink=wrist W locus; grey=35x60 stairs (to scale)',5,12);}
+</script></body></html>

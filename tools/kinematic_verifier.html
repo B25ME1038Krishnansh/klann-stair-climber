@@ -1,0 +1,138 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Klann Stair Climber – Kinematic Verifier</title>
+<style>
+:root{color-scheme:light}
+body{margin:0;background:#f7f7f5;color:#1d1d1b;font:13px/1.45 "Segoe UI",system-ui,sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:14px}
+h1{font-size:17px;margin:0 0 2px} .sub{color:#666;font-size:12px;margin-bottom:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;margin-bottom:10px}
+.card{background:#fff;border:1px solid #e2e2de;border-radius:6px;padding:8px 10px}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#555;margin:0 0 4px}
+.kv{display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
+.kv b{font-weight:600}
+.bad{color:#b71c1c;font-weight:600}.ok{color:#1b5e20;font-weight:600}
+canvas{width:100%;background:#fff;border:1px solid #e2e2de;border-radius:6px}
+.ctl{display:flex;align-items:center;gap:10px;margin:6px 0 10px}
+button{font:inherit;padding:3px 12px;border:1px solid #bbb;border-radius:4px;background:#fff;cursor:pointer}
+input[type=range]{flex:1}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td,th{border-bottom:1px solid #eee;padding:2px 6px;text-align:left;font-size:12px}
+.mono{font-family:Consolas,monospace;font-size:11.5px}
+</style></head><body><div class="wrap">
+<h1>Klann Stair Climber — kinematic verification</h1>
+<div class="sub">Crank 22 mm · stair 35 × 60 mm · locus tilt 20° nose-up toward −X (applied R(−20°) about O1) · same solver as <span class="mono">klann_stair_climber.py</span> (3600 steps)</div>
+<div class="grid" id="cards"></div>
+<div class="ctl"><button id="play">Pause</button><input id="th" type="range" min="0" max="359" value="45"><span id="thv" class="mono">θ = 45°</span></div>
+<canvas id="cv" width="940" height="560"></canvas>
+<div class="grid" style="margin-top:10px" id="cards2"></div>
+</div>
+<script>
+const D2R=Math.PI/180,LC=22;
+const rot=(p,a)=>{const c=Math.cos(a),s=Math.sin(a);return[c*p[0]-s*p[1],s*p[0]+c*p[1]]};
+const add=(a,b)=>[a[0]+b[0],a[1]+b[1]],sub=(a,b)=>[a[0]-b[0],a[1]-b[1]],mul=(a,k)=>[a[0]*k,a[1]*k];
+const norm=a=>Math.hypot(a[0],a[1]),dot=(a,b)=>a[0]*b[0]+a[1]*b[1],crs=(a,b)=>a[0]*b[1]-a[1]*b[0];
+const ang=(u,v)=>Math.acos(Math.max(-1,Math.min(1,dot(u,v)/(norm(u)*norm(v)))))/D2R;
+function cci(P0,r0,P1,r1,side){const d=sub(P1,P0),L=norm(d);const a=(L*L+r0*r0-r1*r1)/(2*L);const h2=r0*r0-a*a;if(h2<0)return null;const h=Math.sqrt(h2);const ex=mul(d,1/L),ey=[-ex[1],ex[0]];return add(P0,add(mul(ex,a),mul(ey,side*h)));}
+const TRAVEL=-1,TILT=TRAVEL*20;
+const USER={O2:[-1.35,-0.45],O3:[-0.85,1.45],L1:1,L2:2.15,L3:1.80,beta:165,L4:1.30,L5:1.75,L6:2.20,L7:3.60,knee:144.5};
+const DES ={O2:[-1.87,-0.69],O3:[-0.85,1.45],L1:1,L2:1.83,L3:1.80,beta:167,L4:1.35,L5:1.75,L6:2.20,L7:3.60,knee:144.5};
+function mk(P){const t=TILT*D2R;return{...P,t,O2t:rot(P.O2,t),O3t:rot(P.O3,t)}}
+function solve(P,th){const A=[P.L1*Math.cos(th),P.L1*Math.sin(th)];const B=cci(A,P.L2,P.O2t,P.L4,-1);if(!B)return{fail:1};
+ const uAB=mul(sub(B,A),1/P.L2);const W=add(B,mul(rot(uAB,-(180-P.beta)*D2R),P.L3));const C=cci(W,P.L6,P.O3t,P.L5,1);if(!C)return{fail:2};
+ const uWC=mul(sub(C,W),1/P.L6);const F=add(W,mul(rot(uWC,-P.knee*D2R),P.L7));
+ return{O1:[0,0],O2:P.O2t,O3:P.O3t,A,B,W,C,F,mu1:ang(sub(A,B),sub(P.O2t,B)),mu2:ang(sub(W,C),sub(P.O3t,C))};}
+function grash(P){const g=norm(P.O2);const v=[P.L1,P.L2,P.L4,g].sort((a,b)=>a-b);return{g,sl:v[0]+v[3],pq:v[1]+v[2],ok:v[0]+v[3]<=v[1]+v[2]&&v[0]===P.L1}}
+function run(Q,tol){const n=Q.length;let im=0;Q.forEach((q,i)=>{if(q[1]<Q[im][1])im=i});const qm=Q[im][1];let a=im,b=im,c=1;
+ while(c<n&&Q[(a-1+n)%n][1]<=qm+tol){a=(a-1+n)%n;c++}while(c<n&&Q[(b+1)%n][1]<=qm+tol){b=(b+1)%n;c++}const r=[];for(let k=0;k<c;k++)r.push((a+k)%n);return{a,b,r}}
+const cr3=(a,b,c)=>crs(sub(b,a),sub(c,a));
+function selfX(F){const n=F.length;let k=0;for(let i=0;i<n;i++)for(let j=i+2;j<n;j++){if(i===0&&j===n-1)continue;const a=F[i],b=F[(i+1)%n],c=F[j],d=F[(j+1)%n];if(cr3(c,d,a)*cr3(c,d,b)<0&&cr3(a,b,c)*cr3(a,b,d)<0)k++}return k}
+function analyse(P,N){const sols=[],fails=[];for(let i=0;i<N;i++){const s=solve(P,2*Math.PI*i/N);sols.push(s);fails.push(s.fail||0)}
+ const nf=fails.filter(f=>f).length;const out={nf,fails,sols,N};if(nf)return out;
+ const F=sols.map(s=>s.F),xs=F.map(p=>p[0]),ys=F.map(p=>p[1]);out.dX=Math.max(...xs)-Math.min(...xs);out.dY=Math.max(...ys)-Math.min(...ys);
+ const Q=F.map(p=>rot(p,-P.t));const qy=Q.map(q=>q[1]);out.lift=Math.max(...qy)-Math.min(...qy);
+ const R=run(Q,0.10),R5=run(Q,5/LC);const ext=(rr)=>{const v=rr.map(i=>Q[i][0]);return Math.max(...v)-Math.min(...v)};
+ out.stroke=ext(R.r);out.duty=R.r.length*360/N;out.stroke5=ext(R5.r);out.duty5=R5.r.length*360/N;out.run=R;
+ out.dirCCW=Math.sign(Q[R.b][0]-Q[R.a][0]);
+ const sx=R.r.map(i=>F[i][0]),sy=R.r.map(i=>F[i][1]);const mx=sx.reduce((a,b)=>a+b)/sx.length,my=sy.reduce((a,b)=>a+b)/sy.length;
+ let sxy=0,sxx=0;sx.forEach((x,i)=>{sxy+=(x-mx)*(sy[i]-my);sxx+=(x-mx)**2});out.incline=Math.atan(sxy/sxx*TRAVEL)/D2R;
+ out.mu1=[Math.min(...sols.map(s=>s.mu1)),Math.max(...sols.map(s=>s.mu1))];out.mu2=[Math.min(...sols.map(s=>s.mu2)),Math.max(...sols.map(s=>s.mu2))];
+ out.jump={};for(const k of['B','W','C','F']){let m=0;for(let i=0;i<N;i++)m=Math.max(m,norm(sub(sols[(i+1)%N][k],sols[i][k])));out.jump[k]=m}
+ out.selfx=selfX(F.filter((_,i)=>i%5===0));out.mid=(R.a+Math.floor(R.r.length/2))%N;return out}
+function intervals(fails,N,loop){const iv=[];let s=-1;for(let i=0;i<=N;i++){const f=i<N&&fails[i]===loop;if(f&&s<0)s=i;if(!f&&s>=0){iv.push([s*360/N,(i-1)*360/N]);s=-1}}return iv}
+const U=mk(USER),P=mk(DES);const N=3600;const AU=analyse(U,N),AD=analyse(P,N);const GU=grash(USER),GD=grash(DES);
+// shin bulge (rear side -> concave front)
+const SAG=0.15;let BULGE;{const s=AD.sols[AD.mid];const rear=rot([-TRAVEL,0],P.t);const wf=sub(s.F,s.W);BULGE=Math.sign(dot([-wf[1],wf[0]],rear))||1}
+function arcPts(W,F,n){const c=norm(sub(F,W)),s=SAG*c,r=(c*c/4+s*s)/(2*s);const u=mul(sub(F,W),1/c);const nn=mul([-u[1],u[0]],BULGE);const p=[];for(let i=0;i<=n;i++){const t=i/n,xl=c*(t-0.5);p.push(add(add(W,mul(u,c*t)),mul(nn,Math.sqrt(Math.max(0,r*r-xl*xl))-(r-s))))}return p}
+// clash analysis (mm, capsules)
+function psd(p,a,b){const ab=sub(b,a),L=dot(ab,ab),t=L?Math.max(0,Math.min(1,dot(sub(p,a),ab)/L)):0;return norm(sub(p,add(a,mul(ab,t))))}
+function sd(a,b,c,d){if(cr3(c,d,a)*cr3(c,d,b)<0&&cr3(a,b,c)*cr3(a,b,d)<0)return 0;return Math.min(psd(a,c,d),psd(b,c,d),psd(c,a,b),psd(d,a,b))}
+const LN={crank:'Crank',lower_rocker:'Lower rocker',upper_rocker:'Upper rocker',coupler:'Coupler',leg:'Leg'};
+function skel(s){const m=k=>mul(s[k],LC);const ar=arcPts(m('W'),m('F'),10);const lg=[[m('C'),m('W')]];for(let i=0;i<10;i++)lg.push([ar[i],ar[i+1]]);
+ return{crank:[[m('O1'),m('A')]],lower_rocker:[[m('O2'),m('B')]],upper_rocker:[[m('O3'),m('C')]],coupler:[[m('A'),m('B')],[m('B'),m('W')]],leg:lg}}
+const PAIRS=[['crank','lower_rocker'],['crank','upper_rocker'],['crank','leg'],['lower_rocker','upper_rocker'],['lower_rocker','leg'],['upper_rocker','coupler']];
+const pmin={};for(let i=0;i<720;i++){const S=skel(solve(P,2*Math.PI*i/720));for(const[a,b]of PAIRS){let d=1e9;for(const e of S[a])for(const f of S[b])d=Math.min(d,sd(e[0],e[1],f[0],f[1]));pmin[a+'|'+b]=Math.min(pmin[a+'|'+b]??1e9,d)}}
+// ---------- cards ----------
+const f1=(x,d=1)=>x.toFixed(d),mmv=x=>f1(x*LC)+' mm';
+const kv=(k,v,cls='')=>`<div class="kv"><span>${k}</span><b class="${cls}">${v}</b></div>`;
+const ivU1=intervals(AU.fails,N,1),ivU2=intervals(AU.fails,N,2);
+const travelCCW=-AD.dirCCW;const drive=travelCCW===TRAVEL?'counter-clockwise':'clockwise';
+document.getElementById('cards').innerHTML=
+`<div class="card"><h2>Original spec (as given)</h2>
+${kv('|O1O2| ground',f1(GU.g,3))}${kv('s+l vs p+q',f1(GU.sl,3)+' > '+f1(GU.pq,3),'bad')}
+${kv('Grashof (loop 1)','NON-GRASHOF','bad')}${kv('Locked positions',AU.nf+' / '+N+' ('+f1(AU.nf*360/N)+'°)','bad')}
+${kv('Loop 1 fails',ivU1.map(v=>f1(v[0])+'–'+f1(v[1])+'°').join(', ')||'—')}${kv('Loop 2 fails',ivU2.map(v=>f1(v[0])+'–'+f1(v[1])+'°').join(', ')||'—')}</div>
+<div class="card"><h2>Corrected design — mobility</h2>
+${kv('|O1O2| ground',f1(GD.g,3))}${kv('s+l ≤ p+q',f1(GD.sl,3)+' ≤ '+f1(GD.pq,3),'ok')}
+${kv('Grashof (loop 1)','CRANK-ROCKER','ok')}${kv('Locked positions',AD.nf+' / '+N,'ok')}
+${kv('μ₁ at B',f1(AD.mu1[0])+'° … '+f1(AD.mu1[1])+'°')}${kv('μ₂ at C',f1(AD.mu2[0])+'° … '+f1(AD.mu2[1])+'°')}
+${kv('Max jump / 0.1° (F)',f1(AD.jump.F*LC,3)+' mm')}${kv('Locus self-crossings',AD.selfx)}</div>
+<div class="card"><h2>Foot tip F — stair metrics</h2>
+${kv('Stride ΔX',mmv(AD.dX)+' ('+f1(AD.dX,3)+'×)')}${kv('Step height ΔY',mmv(AD.dY)+' ('+f1(AD.dY,3)+'×)',AD.dY>1.8?'ok':'bad')}
+${kv('Lift ⟂ stance',mmv(AD.lift)+' (H = 35)',AD.lift*LC>35?'ok':'bad')}
+${kv('Flat stroke (2.2 mm band)',mmv(AD.stroke)+' / '+f1(AD.duty)+'°',AD.stroke*LC>=60?'ok':'bad')}
+${kv('Stroke (5 mm band)',mmv(AD.stroke5)+' / '+f1(AD.duty5)+'°')}
+${kv('Stance incline',f1(AD.incline)+'° nose-up')}${kv('Drive crank',drive+' (from +Z)')}</div>`;
+const s45=solve(P,45*D2R);
+document.getElementById('cards2').innerHTML=
+`<div class="card"><h2>Design table (×22 mm)</h2><table>
+<tr><th>Item</th><th>Ratio</th><th>mm</th><th>Spec</th></tr>
+${[['L1 crank',1,1],['L2 A–B',1.83,2.15],['L3 B–W',1.80,1.80],['L4 lower rocker',1.35,1.30],['L5 upper rocker',1.75,1.75],['L6 C–W',2.20,2.20],['L7 W–F',3.60,3.60]].map(r=>`<tr><td>${r[0]}</td><td>${r[1].toFixed(2)}</td><td>${(r[1]*22).toFixed(2)}</td><td>${r[1]===r[2]?'kept':'<span class=bad>'+r[2].toFixed(2)+'</span>'}</td></tr>`).join('')}
+<tr><td>β A–B–W</td><td colspan=2>167.0°</td><td><span class=bad>165°</span></td></tr><tr><td>knee C–W–F</td><td colspan=2>144.5°</td><td>(unspecified)</td></tr>
+<tr><td>O2 untilted</td><td colspan=2>(−1.87, −0.69)</td><td><span class=bad>(−1.35, −0.45)</span></td></tr><tr><td>O3 untilted</td><td colspan=2>(−0.85, 1.45)</td><td>kept</td></tr>
+<tr><td>O2 tilted, mm</td><td colspan=3>(${f1(P.O2t[0]*LC,2)}, ${f1(P.O2t[1]*LC,2)})</td></tr><tr><td>O3 tilted, mm</td><td colspan=3>(${f1(P.O3t[0]*LC,2)}, ${f1(P.O3t[1]*LC,2)})</td></tr></table></div>
+<div class="card"><h2>Z-layer stack</h2><table>
+<tr><th>Layer</th><th>Z (mm)</th><th>Parts</th></tr>
+<tr><td>0</td><td>0 – 8</td><td>Frame plate (O1, O2, O3)</td></tr>
+<tr><td>1</td><td>8.5 – 14.5</td><td>Crank, lower rocker, upper rocker</td></tr>
+<tr><td>2</td><td>15.0 – 21.0</td><td>Coupler (+ spacer at C)</td></tr>
+<tr><td>3</td><td>21.5 – 27.5</td><td>Leg (moved: pinned to coupler at W)</td></tr></table>
+<div style="margin-top:6px"><b>Min in-plane gap over 360°</b> (coplanar needs ≥ 13 mm):</div>
+<table>${PAIRS.map(([a,b])=>{const d=pmin[a+'|'+b];return `<tr><td>${LN[a]} – ${LN[b]}</td><td>${f1(d)} mm</td><td>${d<13?'<span class=bad>separate layers</span>':'<span class=ok>coplanar OK</span>'}</td></tr>`}).join('')}</table></div>
+<div class="card"><h2>Joints at θ = 45° (mm)</h2><table>${['O1','O2','O3','A','B','W','C','F'].map(k=>`<tr><td>${k}</td><td>${f1(s45[k][0]*LC,2)}</td><td>${f1(s45[k][1]*LC,2)}</td></tr>`).join('')}</table></div>`;
+// ---------- drawing ----------
+const cv=document.getElementById('cv'),g=cv.getContext('2d');
+const allF=AD.sols.map(s=>s.F);const bx=[Math.min(...allF.map(p=>p[0]),-2.3)-0.6,2.0],by=[Math.min(...allF.map(p=>p[1]))-0.9,3.9];
+const sc=Math.min(cv.width/(bx[1]-bx[0]),cv.height/(by[1]-by[0]));const T=p=>[(p[0]-bx[0])*sc,cv.height-(p[1]-by[0])*sc];
+function bar(a,b,col,w=12/LC){g.strokeStyle=col;g.lineCap='round';g.lineWidth=w*sc;g.beginPath();g.moveTo(...T(a));g.lineTo(...T(b));g.stroke()}
+function poly(pts,col,w){g.strokeStyle=col;g.lineWidth=w;g.lineCap='round';g.lineJoin='round';g.beginPath();pts.forEach((p,i)=>i?g.lineTo(...T(p)):g.moveTo(...T(p)));g.stroke()}
+function draw(thd){const s=solve(P,thd*D2R);g.clearRect(0,0,cv.width,cv.height);
+ // stair reference under stance
+ const y0=Math.min(...allF.map(p=>p[1]))-6/LC;let x=Math.max(...allF.map(p=>p[0]))+0.6,y=y0;const st=[[x+1,y]];for(let k=0;k<4;k++){st.push([x,y]);x-=60/LC;st.push([x,y]);y+=35/LC}st.push([x,y]);
+ g.fillStyle='#ecebe6';g.beginPath();st.forEach((p,i)=>i?g.lineTo(...T(p)):g.moveTo(...T(p)));g.lineTo(...T([x,y0-1]));g.lineTo(...T([st[0][0],y0-1]));g.fill();poly(st,'#aaa',1);
+ // frame
+ g.fillStyle='rgba(120,120,120,0.18)';g.beginPath();[s.O1,s.O2,s.O3].forEach((p,i)=>i?g.lineTo(...T(p)):g.moveTo(...T(p)));g.closePath();g.fill();
+ // loci
+ poly(AD.sols.map(q=>q.W),'rgba(233,30,99,0.5)',1.2);poly(AD.sols.concat([AD.sols[0]]).map(q=>q.F),'#1565c0',1.8);
+ poly(AD.run.r.map(i=>AD.sols[i].F),'#00c853',4);
+ // links by layer: L1 green, L2 orange, L3 purple
+ bar(s.O1,s.A,'rgba(46,125,50,0.85)');bar(s.O2,s.B,'rgba(46,125,50,0.85)');bar(s.O3,s.C,'rgba(46,125,50,0.85)');
+ bar(s.A,s.B,'rgba(239,108,0,0.8)');bar(s.B,s.W,'rgba(239,108,0,0.8)');
+ bar(s.C,s.W,'rgba(106,27,154,0.8)');const ar=arcPts(s.W,s.F,30);g.strokeStyle='rgba(106,27,154,0.8)';g.lineWidth=12/LC*sc;g.beginPath();ar.forEach((p,i)=>i?g.lineTo(...T(p)):g.moveTo(...T(p)));g.stroke();
+ g.fillStyle='#fff';g.strokeStyle='#222';g.lineWidth=1;for(const k of['O1','O2','O3','A','B','W','C']){const q=T(s[k]);g.beginPath();g.arc(q[0],q[1],2.1/LC*sc,0,7);g.fill();g.stroke()}
+ g.fillStyle='#111';g.font='12px Segoe UI';for(const k of['O1','O2','O3','A','B','W','C','F']){const q=T(s[k]);g.fillText(k,q[0]+8,q[1]-8)}
+ g.font='11px Segoe UI';g.fillStyle='#555';g.fillText('green = Layer 1 · orange = Layer 2 · purple = Layer 3 · blue = foot locus (green = flat stance) · pink = wrist W · grey = 35×60 mm stairs',8,16);
+ g.fillText('← direction of travel (climb)',8,32);}
+let th=45,playing=true;const sl=document.getElementById('th'),lab=document.getElementById('thv'),pb=document.getElementById('play');
+sl.oninput=()=>{th=+sl.value;lab.textContent='θ = '+th+'°';draw(th)};pb.onclick=()=>{playing=!playing;pb.textContent=playing?'Pause':'Play'};
+draw(45);setTimeout(()=>{(function loop(){if(playing){th=(th-1+360)%360;sl.value=Math.round(th);lab.textContent='θ = '+Math.round(th)+'° (CW drive)';draw(th)}requestAnimationFrame(loop)})()},4000);
+</script></body></html>

@@ -1,0 +1,31 @@
+# Default output directory when running the generator
+klann_out/
+build/
+dist/
+
+# Local-only third-party reference CAD (not redistributed)
+cad/reference_model/
+
+# Python caches and environments
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env/
+
+# Test and tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editors and OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary files
+*.tmp
+~$*
